@@ -1,61 +1,70 @@
-"""
-main.py - Week 11: the home page. Register and log in here.
-
-Run it:  streamlit run main.py
-"""
-
 import streamlit as st
 
 from app_model.db import connect_database
-from app_model.schema import create_user_table
-from app_model.session import init_session, log_in, log_out
-from app_model.users import get_user, login_user, register_user
+from app_model.schema import create_all_tables
+from app_model.users import register_user, login_user
+from app_model.session import init_session, log_in, log_out, require_login
 
-st.set_page_config(page_title="CST1510 Data App", layout="wide")
+# Page header for the Security Incident Console
+st.set_page_config(page_title="Security Incident Console", layout="wide")
+st.title("Security Incident Console")
+st.header("Welcome to Security Incident Console.")
+st.write(
+    "This app lets non-technical colleagues monitor and report security incidents without touching code."
+)
+
+# Make sure session keys exist before reading them
 init_session()
 
+# Open SQLite connection and ensure users + incidents tables exist
 conn = connect_database()
-create_user_table(conn)
+create_all_tables(conn)
 
-st.title("CST1510 Data App")
-
+# Sidebar logout button when an analyst is signed in
 if st.session_state["logged_in"]:
-    st.success(f"You are logged in as {st.session_state['username']}.")
-    st.write("Use the menu on the left: **Data**, **Dashboard** and **Manage**.")
-    if st.button("Log out"):
+    if st.sidebar.button("Log out"):
         log_out()
         st.rerun()
-else:
-    login_tab, register_tab = st.tabs(["Log in", "Register"])
 
-    with login_tab:
+# ---- Registration and Login (only shown while logged out) ------------------
+if not st.session_state["logged_in"]:
+    tab_login, tab_register = st.tabs(["Log in", "Register"])
+
+    with tab_login:
         with st.form("login_form"):
-            username = st.text_input("Username")
-            password = st.text_input("Password", type="password")
-            submitted = st.form_submit_button("Log in")
-        if submitted:
-            ok, message = login_user(conn, username, password)
+            analyst = st.text_input("Analyst name")
+            passcode = st.text_input("Passcode", type="password")
+            login_submitted = st.form_submit_button("Log in")
+
+        if login_submitted:
+            ok, message, role = login_user(conn, analyst, passcode)
             if ok:
-                user = get_user(conn, username.strip())
-                log_in(user[1], user[3])          # the username and role stored in the database
+                # Save the authenticated analyst in Streamlit session_state
+                log_in(analyst.strip(), role)
+                st.success(message)
                 st.rerun()
             else:
                 st.error(message)
 
-    with register_tab:
+    with tab_register:
         with st.form("register_form"):
-            new_name = st.text_input("Choose a username")
-            new_password = st.text_input("Choose a password (8+ characters)", type="password")
-            confirm = st.text_input("Confirm password", type="password")
-            registered = st.form_submit_button("Register")
-        if registered:
-            if new_password != confirm:
-                st.error("The two passwords do not match.")
-            else:
-                ok, message = register_user(conn, new_name, new_password)
-                if ok:
-                    st.success(message)
-                else:
-                    st.error(message)
+            new_analyst = st.text_input("Choose an analyst name")
+            new_passcode = st.text_input("Choose a passcode", type="password")
+            register_submitted = st.form_submit_button("Register")
 
+        if register_submitted:
+            ok, message = register_user(conn, new_analyst, new_passcode)
+            if ok:
+                st.success(message)
+            else:
+                st.error(message)
+
+# Close connection for this rerun after auth checks finish
 conn.close()
+
+# Stop the rest of Home from showing until authenticated
+require_login()
+
+# ---- Authenticated Home Overview -------------------------------------------
+st.success(f"Incident console unlocked for {st.session_state['username']}.")
+st.write("Use the sidebar pages to inspect raw data, triage incidents, manage records, or ask AI.")
