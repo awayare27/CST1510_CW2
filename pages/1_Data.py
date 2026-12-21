@@ -1,37 +1,52 @@
-"""
-pages/1_Data.py - Week 11: look at the data, search it and sort it.
-"""
-
 import streamlit as st
+import pandas as pd
 
-from app_model.db import connect_database
-from app_model.records import count_records, get_all_records, get_columns, search_records
+# Protect the page so unauthenticated users cannot inspect data
 from app_model.session import require_login
+from app_model.db import connect_database
+from app_model.schema import create_all_tables
+from app_model.records import get_all_incidents, incidents_to_dataframe
+from load_data import RAW_FILE, load_incidents_from_csv
 
-st.set_page_config(page_title="Data", layout="wide")
+# Page configuration and login guard
+st.set_page_config(page_title="Data Explorer", layout="wide")
 require_login()
 
-st.title("Data")
+st.title("Data Explorer")
+st.write("Review imported vulnerability records and stored SQLite incidents.")
+
+# ---- Section 1: Raw CSV preview --------------------------------------------
+st.subheader("Raw CSV Snapshot")
+if RAW_FILE.exists():
+    raw_df = pd.read_csv(RAW_FILE)
+    st.caption(f"Rows in CSV: {len(raw_df)} | Columns: {len(raw_df.columns)}")
+    st.dataframe(raw_df.head(100), use_container_width=True)
+else:
+    st.warning("DATA/raw.csv was not found.")
+
+# ---- Section 2: SQLite incidents table preview -----------------------------
+st.subheader("SQLite Incidents Table")
 conn = connect_database()
-
+create_all_tables(conn)
 try:
-    df = get_all_records(conn)
-except Exception:          # the records table does not exist yet
-    st.info("The database has no data yet. Run `python load_data.py` in the terminal first.")
-    st.stop()
+    incidents = get_all_incidents(conn, limit=500)
+finally:
+    conn.close()
 
-# search
-left, right = st.columns([1, 2])
-search_column = left.selectbox("Search in column", get_columns(conn))
-search_text = right.text_input("Contains")
-if search_text:
-    df = search_records(conn, search_column, search_text)
+db_df = incidents_to_dataframe(incidents)
+st.caption(f"Rows loaded in SQLite: {len(db_df)}")
+if not db_df.empty:
+    st.dataframe(db_df.head(100), use_container_width=True)
+else:
+    st.info("No rows in SQLite yet.")
 
-# sort
-sort_column = st.selectbox("Sort by", df.columns)
-largest_first = st.checkbox("Largest first", value=True)
-df = df.sort_values(sort_column, ascending=not largest_first)
-
-st.caption(f"Showing {len(df)} of {count_records(conn)} rows")
-st.dataframe(df, hide_index=True)
-conn.close()
+# ---- Section 3: Quick re-sync button ---------------------------------------
+if st.button("Sync New CSV Rows to SQLite"):
+    conn = connect_database()
+    create_all_tables(conn)
+    try:
+        added = load_incidents_from_csv(conn, RAW_FILE)
+    finally:
+        conn.close()
+    st.success(f"Added {added} new incident(s) without duplicating existing CVEs.")
+    st.rerun()
