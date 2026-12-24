@@ -1,7 +1,3 @@
-"""
-session.py - Week 11: remember who is logged in. (st.session_state survives page reruns.)
-"""
-
 import streamlit as st
 
 
